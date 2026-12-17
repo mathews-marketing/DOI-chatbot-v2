@@ -8,6 +8,11 @@
   if (!ownScript || !ownScript.src) return;
   const pageBase = new URL('./', ownScript.src);
   const frameOrigin = pageBase.origin;
+  // Mobile launcher distance from the bottom, including the widget's 16px inset.
+  // Optional website setting: <script ... data-mobile-bottom="80" defer></script>.
+  const configuredMobileBottom = Number(ownScript.getAttribute('data-mobile-bottom') ?? 80);
+  const mobileBottom = Number.isFinite(configuredMobileBottom) && configuredMobileBottom >= 16
+    ? configuredMobileBottom : 80;
   const keys = ['doiChatVisitorId', 'chatSessionId', 'implantBotName'];
 // Runs on the host page. It reads existing tags/cookies; it installs no tracking tags.
 function createAttributionCollector() {
@@ -147,6 +152,29 @@ function createAttributionCollector() {
       frame.style.setProperty(property.replace(/[A-Z]/g, c => '-' + c.toLowerCase()), value, 'important');
     }
 
+    // Use the HOST viewport: the narrow iframe is also narrow on desktop.
+    const mobileViewport = window.matchMedia('(max-width: 767px)');
+    const delayMobileBubble = mobileViewport.matches;
+    let mobileBubbleReady = false;
+    let bubbleVisible = false;
+    let widgetOpen = false;
+    let closeResizeTimer;
+    function resizeFrame() {
+      const bottom = mobileViewport.matches
+        ? `calc(${mobileBottom - 16}px + env(safe-area-inset-bottom, 0px))` : '0px';
+      const availableHeight = mobileViewport.matches
+        ? `calc(100dvh - ${mobileBottom - 16}px - env(safe-area-inset-bottom, 0px))` : '100dvh';
+      frame.style.setProperty('bottom', bottom, 'important');
+      const compact = delayMobileBubble && !bubbleVisible;
+      const width = widgetOpen ? 374 : compact ? 90 : 290;
+      const height = widgetOpen ? 680 : compact ? 88 : 110;
+      frame.style.setProperty('width', `min(${width}px, 100vw)`, 'important');
+      frame.style.setProperty('height', `min(${height}px, ${availableHeight})`, 'important');
+    }
+    resizeFrame();
+    if (mobileViewport.addEventListener) mobileViewport.addEventListener('change', resizeFrame);
+    else mobileViewport.addListener(resizeFrame);
+
     function sendContext(requestId, tracking = attributionCollector.snapshot()) {
       frame.contentWindow?.postMessage({
         type: 'archie-host-context', requestId,
@@ -154,7 +182,7 @@ function createAttributionCollector() {
         pageUrl: window.location.href,
         pageTitle: document.title || '',
         referrer: document.referrer || '',
-        tracking, storage: storageSnapshot()
+        tracking, storage: storageSnapshot(), mobileBubbleReady
       }, frameOrigin);
     }
     async function sendFreshContext(requestId) {
@@ -171,11 +199,14 @@ function createAttributionCollector() {
       }
       if (data?.type === 'archie-attribution-request') sendFreshContext(data.requestId);
       if (data?.type === 'archie-widget-size') {
-        const resize = () => {
-          frame.style.setProperty('width', data.open ? 'min(374px, 100vw)' : 'min(290px, 100vw)', 'important');
-          frame.style.setProperty('height', data.open ? 'min(680px, 100dvh)' : 'min(110px, 100dvh)', 'important');
-        };
-        if (data.open) resize(); else setTimeout(resize, 280);
+        widgetOpen = data.open === true;
+        if (typeof data.bubbleVisible === 'boolean') bubbleVisible = data.bubbleVisible;
+        clearTimeout(closeResizeTimer);
+        if (widgetOpen) resizeFrame(); else closeResizeTimer = setTimeout(resizeFrame, 280);
+      }
+      if (data?.type === 'archie-bubble-visible' && delayMobileBubble && mobileBubbleReady) {
+        bubbleVisible = true;
+        resizeFrame();
       }
       if (data?.type === 'archie-storage-set' && keys.includes(data.key) && typeof data.value === 'string') {
         try { window.localStorage.setItem(data.key, data.value); } catch (_) {}
@@ -185,6 +216,19 @@ function createAttributionCollector() {
     frame.addEventListener('load', () => { sendContext(); sendFreshContext(); });
     document.body.appendChild(frame);
     const iframeUrl = new URL('index.html', pageBase);
+    if (delayMobileBubble) {
+      iframeUrl.searchParams.set('mobileBubble', 'delayed');
+      const showBubbleAfterLoad = () => {
+        const loadedAt = performance.getEntriesByType('navigation')[0]?.loadEventStart;
+        const elapsed = loadedAt > 0 ? performance.now() - loadedAt : 0;
+        setTimeout(() => {
+          mobileBubbleReady = true;
+          sendContext();
+        }, Math.max(0, 15000 - elapsed));
+      };
+      if (document.readyState === 'complete') showBubbleAfterLoad();
+      else window.addEventListener('load', showBubbleAfterLoad, { once: true });
+    }
     iframeUrl.searchParams.set('v', String(Date.now()));
     frame.src = iframeUrl.href;
   }

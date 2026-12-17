@@ -316,7 +316,26 @@ function createAttributionCollector() {
 
         }
 
-        setTimeout(triggerNotification, 3000);
+        const mobileBubbleDelayed = new URLSearchParams(location.search).get('mobileBubble') === 'delayed';
+        let mobileBubbleAllowed = false;
+        if (mobileBubbleDelayed) {
+            const allowMobileBubble = () => {
+                if (mobileBubbleAllowed) return;
+                mobileBubbleAllowed = true;
+                if (!isWidgetOpen) {
+                    window.parent.postMessage({ type: 'archie-bubble-visible' }, expectedHostOrigin || '*');
+                    triggerNotification();
+                }
+            };
+            window.addEventListener('message', (event) => {
+                if (event.source !== window.parent || (expectedHostOrigin && event.origin !== expectedHostOrigin)) return;
+                if (event.data?.type === 'archie-host-context' && event.data.mobileBubbleReady === true) allowMobileBubble();
+            });
+            if (window.__archieHostContext?.mobileBubbleReady === true) allowMobileBubble();
+            else window.parent.postMessage({ type: 'archie-widget-ready' }, expectedHostOrigin || '*');
+        } else {
+            setTimeout(triggerNotification, 3000);
+        }
 
         const unlockAudio = () => {
 
@@ -339,7 +358,10 @@ function createAttributionCollector() {
             isWidgetOpen = !isWidgetOpen; hasInteracted = true;
             // Resize the parent iframe so it only covers the area the chatbot uses.
             if (window.parent !== window) {
-                window.parent.postMessage({ type: 'archie-widget-size', open: isWidgetOpen }, '*');
+                window.parent.postMessage({
+                    type: 'archie-widget-size', open: isWidgetOpen,
+                    bubbleVisible: !isWidgetOpen && mobileBubbleDelayed && mobileBubbleAllowed
+                }, '*');
             }
  
 
@@ -371,7 +393,10 @@ function createAttributionCollector() {
 
                 }, 250);
 
-                triggerBubble.style.display = 'block'; triggerBubble.classList.remove('opacity-0', 'scale-95', 'translate-y-3', 'pointer-events-none');
+                if (!mobileBubbleDelayed || mobileBubbleAllowed) {
+                    triggerBubble.style.display = 'block';
+                    triggerBubble.classList.remove('opacity-0', 'scale-95', 'translate-y-3', 'pointer-events-none');
+                }
 
                 triggerText.textContent = savedName ? `Hi, ${savedName}! Have a question?` : "Have questions? We’re online and happy to help";
 

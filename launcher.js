@@ -154,35 +154,70 @@ function createAttributionCollector() {
 
     // Use the HOST viewport: the narrow iframe is also narrow on desktop.
     const mobileViewport = window.matchMedia('(max-width: 767px)');
-    const delayMobileBubble = mobileViewport.matches;
-    let mobileBubbleReady = false;
-    let bubbleVisible = false;
+    let delayElapsed = false;
+    const bubbleAllowed = () => !mobileViewport.matches || delayElapsed;
+    function syncBubble() {
+      resizeFrame();
+      sendContext();
+    }
+    function startDelay() {
+      const loadedAt = performance.getEntriesByType('navigation')[0]?.loadEventStart || performance.now();
+      setTimeout(() => {
+        delayElapsed = true;
+        if (mobileViewport.matches) syncBubble();
+      }, Math.max(0, 15000 - (performance.now() - loadedAt)));
+    }
+    if (document.readyState === 'complete') startDelay();
+    else window.addEventListener('load', startDelay, { once: true });
     let widgetOpen = false;
     let closeResizeTimer;
+    const vv = window.visualViewport;
+    const landscapePhone = matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)');
+    const takeover = () => widgetOpen && (mobileViewport.matches || landscapePhone.matches);
+    let expanded = false;
     function resizeFrame() {
+      const full = takeover();
+      if (expanded !== full) {
+        expanded = full;
+        frame.contentWindow?.postMessage({type:'archie-fullscreen', full}, frameOrigin);
+      }
+      frame.style.setProperty('top', full ? (vv?.offsetTop || 0) + 'px' : 'auto', 'important');
+      frame.style.setProperty('left', full ? (vv?.offsetLeft || 0) + 'px' : '0', 'important');
+      if (full) {
+        frame.style.setProperty('bottom', 'auto', 'important');
+        frame.style.setProperty('width', vv ? vv.width + 'px' : '100vw', 'important');
+        frame.style.setProperty('height', vv ? vv.height + 'px' : '100dvh', 'important');
+        frame.style.setProperty('padding', 'env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px)', 'important');
+        frame.style.setProperty('box-sizing','border-box','important');
+        frame.style.setProperty('background','white','important');
+        return;
+      }
+      frame.style.setProperty('background','transparent','important');
+      frame.style.setProperty('padding','0','important');
       const bottom = mobileViewport.matches
         ? `calc(${mobileBottom - 16}px + env(safe-area-inset-bottom, 0px))` : '0px';
       const availableHeight = mobileViewport.matches
         ? `calc(100dvh - ${mobileBottom - 16}px - env(safe-area-inset-bottom, 0px))` : '100dvh';
       frame.style.setProperty('bottom', bottom, 'important');
-      const compact = delayMobileBubble && !bubbleVisible;
-      const width = widgetOpen ? 374 : compact ? 90 : 290;
-      const height = widgetOpen ? 680 : compact ? 88 : 110;
-      frame.style.setProperty('width', `min(${width}px, 100vw)`, 'important');
-      frame.style.setProperty('height', `min(${height}px, ${availableHeight})`, 'important');
+      frame.style.setProperty('width', widgetOpen ? 'min(374px, 100vw)' : bubbleAllowed() ? 'min(290px, 100vw)' : '86px', 'important');
+      frame.style.setProperty('height', `min(${widgetOpen ? 680 : bubbleAllowed() ? 110 : 86}px, ${availableHeight})`, 'important');
     }
+    function fitOpenChat() { if (widgetOpen) resizeFrame(); }
+    window.addEventListener('resize', fitOpenChat);
+    vv?.addEventListener('resize', fitOpenChat);
+    vv?.addEventListener('scroll', fitOpenChat);
     resizeFrame();
-    if (mobileViewport.addEventListener) mobileViewport.addEventListener('change', resizeFrame);
-    else mobileViewport.addListener(resizeFrame);
+    if (mobileViewport.addEventListener) mobileViewport.addEventListener('change', syncBubble);
+    else mobileViewport.addListener(syncBubble);
 
     function sendContext(requestId, tracking = attributionCollector.snapshot()) {
       frame.contentWindow?.postMessage({
         type: 'archie-host-context', requestId,
-        hostOrigin: window.location.origin,
+        hostOrigin: window.location.origin, bubbleAllowed: bubbleAllowed(),
         pageUrl: window.location.href,
         pageTitle: document.title || '',
         referrer: document.referrer || '',
-        tracking, storage: storageSnapshot(), mobileBubbleReady
+        tracking, storage: storageSnapshot()
       }, frameOrigin);
     }
     async function sendFreshContext(requestId) {
@@ -200,13 +235,8 @@ function createAttributionCollector() {
       if (data?.type === 'archie-attribution-request') sendFreshContext(data.requestId);
       if (data?.type === 'archie-widget-size') {
         widgetOpen = data.open === true;
-        if (typeof data.bubbleVisible === 'boolean') bubbleVisible = data.bubbleVisible;
         clearTimeout(closeResizeTimer);
-        if (widgetOpen) resizeFrame(); else closeResizeTimer = setTimeout(resizeFrame, 280);
-      }
-      if (data?.type === 'archie-bubble-visible' && delayMobileBubble && mobileBubbleReady) {
-        bubbleVisible = true;
-        resizeFrame();
+        if (widgetOpen || expanded) resizeFrame(); else closeResizeTimer = setTimeout(resizeFrame, 280);
       }
       if (data?.type === 'archie-storage-set' && keys.includes(data.key) && typeof data.value === 'string') {
         try { window.localStorage.setItem(data.key, data.value); } catch (_) {}
@@ -216,19 +246,6 @@ function createAttributionCollector() {
     frame.addEventListener('load', () => { sendContext(); sendFreshContext(); });
     document.body.appendChild(frame);
     const iframeUrl = new URL('index.html', pageBase);
-    if (delayMobileBubble) {
-      iframeUrl.searchParams.set('mobileBubble', 'delayed');
-      const showBubbleAfterLoad = () => {
-        const loadedAt = performance.getEntriesByType('navigation')[0]?.loadEventStart;
-        const elapsed = loadedAt > 0 ? performance.now() - loadedAt : 0;
-        setTimeout(() => {
-          mobileBubbleReady = true;
-          sendContext();
-        }, Math.max(0, 15000 - elapsed));
-      };
-      if (document.readyState === 'complete') showBubbleAfterLoad();
-      else window.addEventListener('load', showBubbleAfterLoad, { once: true });
-    }
     iframeUrl.searchParams.set('v', String(Date.now()));
     frame.src = iframeUrl.href;
   }

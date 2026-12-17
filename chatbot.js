@@ -143,7 +143,12 @@ function createAttributionCollector() {
             }
         }
     };
+    let syncGreeting = () => {};
     function applyHostContext(data) {
+        if (typeof data.bubbleAllowed === 'boolean') {
+            hostContext.bubbleAllowed = data.bubbleAllowed;
+            syncGreeting();
+        }
         hostContext = {
             ...hostContext,
             pageUrl: typeof data.pageUrl === 'string' ? data.pageUrl : hostContext.pageUrl,
@@ -354,26 +359,32 @@ function createAttributionCollector() {
 
         }
 
-        const mobileBubbleDelayed = new URLSearchParams(location.search).get('mobileBubble') === 'delayed';
-        let mobileBubbleAllowed = false;
-        if (mobileBubbleDelayed) {
-            const allowMobileBubble = () => {
-                if (mobileBubbleAllowed) return;
-                mobileBubbleAllowed = true;
-                if (!isWidgetOpen) {
-                    window.parent.postMessage({ type: 'archie-bubble-visible' }, expectedHostOrigin || '*');
-                    triggerNotification();
-                }
+        const standalone = window.parent === window;
+        const phone = window.matchMedia('(max-width: 767px)');
+        let elapsed = false;
+        const canGreet = () => standalone ? (!phone.matches || elapsed)
+            : (hostContext.bubbleAllowed ?? elapsed);
+        syncGreeting = () => {
+            if (canGreet()) {
+                triggerNotification();
+            } else {
+                triggerBubble.style.display = 'none';
+                notificationBadge.style.display = 'none';
+                badgeVisible = false;
+            }
+        };
+        // Also support direct index.html tests and previously cached launchers.
+        if (standalone || hostContext.bubbleAllowed === undefined) {
+            const start = () => {
+                const loadedAt = performance.getEntriesByType('navigation')[0]?.loadEventStart || performance.now();
+                setTimeout(() => { elapsed = true; syncGreeting(); },
+                    Math.max(0, 15000 - (performance.now() - loadedAt)));
             };
-            window.addEventListener('message', (event) => {
-                if (event.source !== window.parent || (expectedHostOrigin && event.origin !== expectedHostOrigin)) return;
-                if (event.data?.type === 'archie-host-context' && event.data.mobileBubbleReady === true) allowMobileBubble();
-            });
-            if (window.__archieHostContext?.mobileBubbleReady === true) allowMobileBubble();
-            else window.parent.postMessage({ type: 'archie-widget-ready' }, expectedHostOrigin || '*');
-        } else {
-            setTimeout(triggerNotification, 3000);
+            if (document.readyState === 'complete') start();
+            else window.addEventListener('load', start, { once: true });
+            if (standalone) phone.addEventListener('change', syncGreeting);
         }
+        syncGreeting();
 
         const unlockAudio = () => {
 
@@ -396,10 +407,7 @@ function createAttributionCollector() {
             isWidgetOpen = !isWidgetOpen; hasInteracted = true;
             // Resize the parent iframe so it only covers the area the chatbot uses.
             if (window.parent !== window) {
-                window.parent.postMessage({
-                    type: 'archie-widget-size', open: isWidgetOpen,
-                    bubbleVisible: !isWidgetOpen && mobileBubbleDelayed && mobileBubbleAllowed
-                }, '*');
+                window.parent.postMessage({ type: 'archie-widget-size', open: isWidgetOpen }, '*');
             }
  
 
@@ -431,10 +439,7 @@ function createAttributionCollector() {
 
                 }, 250);
 
-                if (!mobileBubbleDelayed || mobileBubbleAllowed) {
-                    triggerBubble.style.display = 'block';
-                    triggerBubble.classList.remove('opacity-0', 'scale-95', 'translate-y-3', 'pointer-events-none');
-                }
+                triggerBubble.style.display = canGreet() ? 'block' : 'none'; triggerBubble.classList.remove('opacity-0', 'scale-95', 'translate-y-3', 'pointer-events-none');
 
                 triggerText.textContent = savedName ? `Hi, ${savedName}! Have a question?` : "Have questions? We’re online and happy to help";
 

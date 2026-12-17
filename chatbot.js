@@ -201,7 +201,8 @@ function createAttributionCollector() {
     }
     function mapPreferredOffice(value) {
         return { 'Boca Raton': 'In-Person: Boca Raton', 'Tampa': 'In-Person: Tampa',
-            'Jacksonville': 'In-Person: Jacksonville', 'Virtual': 'Virtual' }[value] || null;
+            'Jacksonville': 'In-Person: Jacksonville',
+            'Salt Lake City': 'In-Person: Salt Lake City', 'Virtual': 'Virtual' }[value] || null;
     }
 
     // Constants
@@ -215,6 +216,43 @@ function createAttributionCollector() {
     const MESSAGE_SOUND_URL = 'https://assets.cdn.filesafe.space/pavIFdgrv0CTos4BgVKm/media/6a3ec3a6d50c4ff184ddb813.mp3';
 
     const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+    const pricingDateFormatter = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit'
+    });
+    const promotionalFees = { singleArch: '$13,900', doubleArch: '$26,900' };
+    const standardFees = { singleArch: '$16,900', doubleArch: '$32,900' };
+
+    function getPricingOffer(now = new Date()) {
+        const dateParts = Object.fromEntries(
+            pricingDateFormatter.formatToParts(now).map(({ type, value }) => [type, value])
+        );
+        const date = `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
+
+        if (date < '2026-12-19') {
+            return {
+                fees: promotionalFees,
+                terms: 'Surgical treatment must be performed by December 31, 2026.'
+            };
+        }
+
+        if (date < '2027-01-01') {
+            return {
+                fees: promotionalFees,
+                terms: 'Place your deposit by December 31, 2026 to keep this fee, whenever your surgery is scheduled.'
+            };
+        }
+
+        if (date < '2027-02-01') {
+            return {
+                fees: promotionalFees,
+                normalFees: standardFees,
+                terms: 'New Year special, ends January 31. Surgical treatment must be performed by January 31, 2027.'
+            };
+        }
+
+        return { fees: standardFees };
+    }
 
     // State Variables
 
@@ -524,7 +562,7 @@ function createAttributionCollector() {
 
                 await appendBotMessageWithTyping(intro, 1200); await wait(800); await appendBotMessageWithTyping("Preferred Location?", 800); await wait(400);
 
-                const opts = ['Boca Raton', 'Tampa', 'Jacksonville', 'Virtual'];
+                const opts = ['Boca Raton', 'Tampa', 'Jacksonville', 'Salt Lake City', 'Virtual'];
 
                 appendOptions('consult-opts-container-1', `<div class="flex gap-2 w-[90%] flex-wrap mb-2 pl-[38px]">${opts.map(opt => `<button type="button" onclick="window.appBot.handleConsultStep('location', '${opt}')" class="w-auto bg-white border border-premium-900/30 rounded-full py-1.5 px-4 text-[13px] font-medium text-premium-900 hover:bg-premium-50 transition-colors shadow-sm active:scale-95 text-center cursor-pointer">${opt}</button>`).join('')}</div>`);
 
@@ -634,9 +672,29 @@ function createAttributionCollector() {
 
                 chatHeaderTitle.innerText = "Pricing & Financing"; stepIndicator.classList.add('opacity-0');
 
-                await appendBotMessageWithTyping("The cost of treatment depends on your needs. Our team can explain your options and provide a personalized estimate during a free consultation.", 1200);
+                const { fees, normalFees, terms } = getPricingOffer();
+                const normalSingleArch = normalFees ? ` <span class="font-normal text-slate-600">(normally ${normalFees.singleArch})</span>` : '';
+                const normalDoubleArch = normalFees ? ` <span class="font-normal text-slate-600">(normally ${normalFees.doubleArch})</span>` : '';
+                const offerTerms = terms ? `<div class="border-t border-slate-100 pt-3">${terms}</div>` : '';
 
-                chatHistory.insertAdjacentHTML('beforeend', `<div class="bg-white border border-slate-100 shadow-card rounded-2xl p-4 text-[13.5px] text-slate-700 leading-relaxed font-medium animate-message w-[90%] flex flex-col gap-3 shrink-0 mt-2 m-0"><div><strong class="text-premium-900 block text-[15px] mb-1">Single Arch or Full Mouth</strong>Our team will explain the treatment options that fit your needs.</div><div class="border-t border-slate-100 pt-3"><strong class="text-premium-900 block text-[15px] mb-1">Pricing &amp; Financing</strong>You'll receive a personalized estimate and can ask about available financing options.</div></div>`);
+                await appendBotMessageWithTyping(`Our pricing is ${fees.singleArch} for a single arch and ${fees.doubleArch} for full mouth (double arch). Here are the details:`, 1200);
+
+                chatHistory.insertAdjacentHTML('beforeend', `
+                    <div class="bg-white border border-slate-100 shadow-card rounded-2xl p-4 text-[13.5px] text-slate-700 leading-relaxed font-medium animate-message w-[90%] flex flex-col gap-3 shrink-0 mt-2 m-0">
+                        <div>
+                            <strong class="text-premium-900 block text-[15px] mb-1">Single Arch: ${fees.singleArch}${normalSingleArch}</strong>
+                            Upper or lower arch.
+                        </div>
+                        <div class="border-t border-slate-100 pt-3">
+                            <strong class="text-premium-900 block text-[15px] mb-1">Full Mouth / Double Arch: ${fees.doubleArch}${normalDoubleArch}</strong>
+                            Both upper and lower arches.
+                        </div>
+                        ${offerTerms}
+                        <div class="border-t border-slate-100 pt-3">
+                            <strong class="text-premium-900 block text-[15px] mb-1">Financing</strong>
+                            Ask our team about available financing options during your free consultation.
+                        </div>
+                    </div>`);
 
                 await wait(1500); await appendBotMessageWithTyping("Would you like to schedule a free consultation to discuss your options?", 1000); await wait(600);
 
